@@ -32,9 +32,11 @@
 /* Enclave.edl - Top EDL file. */
 
 enclave {
-    
+
 from "sgx_tsgxssl.edl" import *;
 from "sgx_pthread.edl" import *;
+
+include "sgx_report.h"
 
     /* Import ECALL/OCALL from sub-directory EDLs.
      *  [from]: specifies the location of EDL file. 
@@ -43,7 +45,11 @@ from "sgx_pthread.edl" import *;
      */
     
     trusted {
-        public void ecall_hello_world();
+        public void ecall_start_attestation();
+        public void ecall_handle_target_info([in] const sgx_target_info_t *target_info);
+        public void ecall_handle_report([in] const sgx_report_t *report);
+        public void ecall_handle_ack();
+        public int ecall_is_attested();
     };
 
     /* 

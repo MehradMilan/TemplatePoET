@@ -41,6 +41,7 @@
 #include "sgx_urts.h"
 #include "App.h"
 #include "Enclave_u.h"
+#include "Messages.h"
 
 #include <cstring>
 #include <fstream>
@@ -283,6 +284,23 @@ int ocall_send_data(char* data, int len) {
 	return 0;
 }
 
+// Forwards a received message to the matching ECALL.
+// Outside: the App only picks the entry point; all checks happen in the enclave.
+void handle_message(char *msg)
+{
+	switch (msg[0]) {
+	case MSG_TARGET_INFO:
+		ecall_handle_target_info(global_eid, (sgx_target_info_t *)(msg + 1));
+		break;
+	case MSG_REPORT:
+		ecall_handle_report(global_eid, (sgx_report_t *)(msg + 1));
+		break;
+	case MSG_ACK:
+		ecall_handle_ack(global_eid);
+		break;
+	}
+}
+
 // listening for data on port listenport
 void *listening(void*) {    
 	int listenfd = 0, connfd = 0, n = 0;
@@ -313,11 +331,7 @@ void *listening(void*) {
 
 		while ( (n = read(connfd, recvBuff, sizeof(recvBuff)-1)) > 0)
 		{
-			recvBuff[n] = 0;
-			if(fputs(recvBuff, stdout) == EOF)
-			{
-				printf("\n Error : Fputs error\n");
-			}
+			handle_message(recvBuff);
 		}
 		
 		if(n < 0)
@@ -337,13 +351,13 @@ int SGX_CDECL main(int argc, char *argv[])
     (void)(argc);
     (void)(argv);
 
-    if (argc < 3) {
-       fprintf(stderr,"usage %s <listenport> <sendport>\n", argv[0]);
+    if (argc < 4) {
+       fprintf(stderr,"usage %s <minerID> <listenport> <sendport>\n", argv[0]);
        exit(0);
     }
 
-    listenport = atoi(argv[1]);
-    sendport = atoi(argv[2]);
+    listenport = atoi(argv[2]);
+    sendport = atoi(argv[3]);
 
     /* Initialize the enclave */
     if(initialize_enclave() < 0){
@@ -359,8 +373,18 @@ int SGX_CDECL main(int argc, char *argv[])
     // sleep a few seconds to allow the second miner to setup their listener 
     sleep(5);
 
-    // ECALL
-    ecall_hello_world(global_eid);
+    // mutual attestation; the remaining steps run in the listener thread
+    ecall_start_attestation(global_eid);
+    int attested = 0;
+    while (!attested) {
+        ecall_is_attested(global_eid, &attested);
+        usleep(100 * 1000);
+    }
+    printf("Attestation successful!\n");
+
+    // TODO: mining
+    while (1)
+        sleep(1);
 
     /* Destroy the enclave */
     sgx_destroy_enclave(global_eid);

@@ -37,9 +37,84 @@
 #include "Enclave_t.h"  /* print_string */
 
 #include "string.h"
+#include "sgx_utils.h"
+#include "Messages.h"
 
-void ecall_hello_world() {
-	printf("Hello from enclave :)\n");
+static int verified_peer = 0;
+static int peer_verified_me = 0;
+
+// Prints a byte array as hex
+static void print_hex(const uint8_t *buf, size_t len)
+{
+    for (size_t i = 0; i < len; i++)
+        printf("%02x", buf[i]);
+    printf("\n");
+}
+
+// Sends [type | data] to the peer through the App, since enclaves cannot use sockets
+static void send_msg(char type, const void *data, size_t len)
+{
+    char msg[1 + sizeof(sgx_target_info_t)];
+    msg[0] = type;
+    memcpy(msg + 1, data, len);
+    int ret;
+    ocall_send_data(&ret, msg, 1 + len);
+}
+
+// Sends our target info so the peer can create a report only we can verify.
+// Inside: an enclave's own identity is only available to enclave code.
+void ecall_start_attestation()
+{
+    printf("Initiated Attestation...\n");
+    printf("Enclave measurement: 0x");
+    print_hex(sgx_self_report()->body.mr_enclave.m, SGX_HASH_SIZE);
+
+    sgx_target_info_t target_info;
+    sgx_self_target(&target_info);
+    send_msg(MSG_TARGET_INFO, &target_info, sizeof(target_info));
+}
+
+// Creates a report about this enclave, targeted at the peer, and sends it.
+// Inside: reports can only be created by enclave code.
+void ecall_handle_target_info(const sgx_target_info_t *target_info)
+{
+    printf("Received MRENCLAVE...\n");
+    sgx_report_t report;
+    sgx_create_report(target_info, NULL, &report);
+    printf("Created Report...\n");
+    send_msg(MSG_REPORT, &report, sizeof(report));
+}
+
+// Verifies the peer's report (valid MAC: genuine enclave on this platform,
+// same MRENCLAVE: same code) and acknowledges it.
+// Inside: needs the enclave's report key, and the App must not be able to fake the result.
+void ecall_handle_report(const sgx_report_t *report)
+{
+    printf("Received Report...\n");
+    if (sgx_verify_report(report) != SGX_SUCCESS ||
+        memcmp(&report->body.mr_enclave, &sgx_self_report()->body.mr_enclave,
+               sizeof(sgx_measurement_t)) != 0) {
+        printf("Verification failed!\n");
+        return;
+    }
+    printf("Verified Report...\n");
+    verified_peer = 1;
+
+    char ack = MSG_ACK;
+    int ret;
+    ocall_send_data(&ret, &ack, 1);
+}
+
+// Records that the peer has verified our report
+void ecall_handle_ack()
+{
+    peer_verified_me = 1;
+}
+
+// Returns 1 once both directions of the attestation succeeded
+int ecall_is_attested()
+{
+    return verified_peer && peer_verified_me;
 }
 
 void printf(const char *fmt, ...)
