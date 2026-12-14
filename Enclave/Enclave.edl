@@ -45,11 +45,14 @@ include "sgx_report.h"
      */
     
     trusted {
+        public void ecall_init([in, string] const char *miner_id);
         public void ecall_start_attestation();
         public void ecall_handle_target_info([in] const sgx_target_info_t *target_info);
         public void ecall_handle_report([in] const sgx_report_t *report);
         public void ecall_handle_ack();
         public int ecall_is_attested();
+        public void ecall_mine();
+        public void ecall_receive_block([in, size=32] const uint8_t *block, [in, string] const char *miner_id);
     };
 
     /* 
